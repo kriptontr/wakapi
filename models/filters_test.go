@@ -202,3 +202,13 @@ func (suite *FiltersTestSuite) TestFilters_IsProjectDetails() {
 	filteredOnlyProject := NewFiltersWith(SummaryProject, "wakapi").WithSelectFilteredOnly()
 	assert.False(suite.T(), filteredOnlyProject.IsProjectDetails())
 }
+
+func (suite *FiltersTestSuite) TestFilters_RequiresEntities() {
+	var nilFilters *Filters
+	assert.False(suite.T(), nilFilters.RequiresEntities())
+	assert.False(suite.T(), (&Filters{}).RequiresEntities())
+	assert.True(suite.T(), (&Filters{EntityDetails: true}).RequiresEntities())
+	assert.True(suite.T(), NewFiltersWith(SummaryProject, "wakapi").RequiresEntities())
+	assert.False(suite.T(), NewFiltersWith(SummaryLanguage, "go").RequiresEntities())
+	assert.False(suite.T(), NewFiltersWith(SummaryProject, "wakapi").WithSelectFilteredOnly().RequiresEntities())
+}

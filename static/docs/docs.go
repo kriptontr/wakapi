@@ -181,6 +181,102 @@ const docTemplate = `{
                 }
             }
         },
+        "/compat/wakatime/v1/users/{user}/durations": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Mimics https://wakatime.com/developers#durations. Durations are heartbeats joined together when less than the keystroke timeout apart.\nNot supported: slice_by=dependencies, writes_only=true and the per-duration AI aggregates (ai_additions, ai_model_costs, ...).\nAdditionally supports slice_by=branch and slice_by=ai_model.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "wakatime"
+                ],
+                "summary": "Retrieve WakaTime-compatible durations of a user for a given day",
+                "operationId": "get-wakatime-durations",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "User ID to fetch data for (or 'current')",
+                        "name": "user",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Requested day (e.g. '2026-11-26'); durations from 12am until 11:59pm in the given timezone",
+                        "name": "date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only show durations for this project",
+                        "name": "project",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only show durations for these branches (comma-separated)",
+                        "name": "branches",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Keystroke timeout in minutes used to join heartbeats (1-60, defaults to the user's setting)",
+                        "name": "timeout",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Not supported, only 'false' is accepted",
+                        "name": "writes_only",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "IANA timezone for the given date (defaults to the user's timezone)",
+                        "name": "timezone",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "project",
+                            "entity",
+                            "language",
+                            "os",
+                            "editor",
+                            "category",
+                            "machine",
+                            "branch",
+                            "ai_model"
+                        ],
+                        "type": "string",
+                        "default": "project",
+                        "description": "Primary key to slice durations by",
+                        "name": "slice_by",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/v1.DurationsViewModel"
+                        }
+                    },
+                    "400": {
+                        "description": "bad request",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/compat/wakatime/v1/users/{user}/heartbeats": {
             "get": {
                 "security": [
@@ -1089,6 +1185,10 @@ const docTemplate = `{
                 "ai_line_changes": {
                     "type": "integer"
                 },
+                "ai_model": {
+                    "description": "ignored because model might be parsed differently by wakatime",
+                    "type": "string"
+                },
                 "ai_output_tokens": {
                     "type": "integer"
                 },
@@ -1154,7 +1254,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "time": {
-                    "description": "note: on sqlite, table will have an additional column ` + "`" + `time_real` + "`" + `, introduced \"manually\" by migration 20260111\nsee https://github.com/muety/wakapi/issues/882 for details",
+                    "description": "note: on sqlite, the time column is stored as INTEGER (Unix epoch milliseconds) rather than TEXT\nsee https://github.com/muety/wakapi/issues/882 for details",
                     "type": "number"
                 },
                 "type": {
@@ -1319,6 +1419,43 @@ const docTemplate = `{
                 }
             }
         },
+        "v1.DurationEntry": {
+            "type": "object",
+            "properties": {
+                "duration": {
+                    "description": "length in seconds",
+                    "type": "number"
+                },
+                "time": {
+                    "description": "start as unix epoch seconds, fractions of a second after the decimal point",
+                    "type": "number"
+                }
+            }
+        },
+        "v1.DurationsViewModel": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/v1.DurationEntry"
+                    }
+                },
+                "end": {
+                    "type": "string"
+                },
+                "start": {
+                    "type": "string"
+                },
+                "timeout": {
+                    "description": "keystroke timeout in minutes used to join heartbeats (not part of WakaTime's durations response)",
+                    "type": "integer"
+                },
+                "timezone": {
+                    "type": "string"
+                }
+            }
+        },
         "v1.HeartbeatEntry": {
             "type": "object",
             "properties": {
@@ -1330,6 +1467,9 @@ const docTemplate = `{
                 },
                 "ai_line_changes": {
                     "type": "integer"
+                },
+                "ai_model": {
+                    "type": "string"
                 },
                 "ai_output_tokens": {
                     "type": "integer"
@@ -1936,6 +2076,9 @@ const docTemplate = `{
         "v1.UserAgentEntry": {
             "type": "object",
             "properties": {
+                "ai_model": {
+                    "type": "string"
+                },
                 "editor": {
                     "type": "string"
                 },

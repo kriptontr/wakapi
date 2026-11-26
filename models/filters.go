@@ -20,6 +20,7 @@ type Filters struct {
 	Category                 OrFilter
 	AIModel                  OrFilter
 	SelectFilteredOnly       bool // flag indicating to drop all Entity types from a summary except the single one filtered by
+	EntityDetails            bool // flag indicating to compute durations at entity (file) level even without a project filter (e.g. durations api with slice_by=entity)
 	hasResolvedProjectLabels bool
 	hasResolvedAliases       bool
 	aliasCount               map[uint8]int
@@ -327,4 +328,9 @@ func (f *Filters) WithProjectLabels(resolve ProjectLabelReverseResolver) *Filter
 // If SelectFilteredOnly is true (e.g. badge requests or all-time project summary API calls), the caller only requires the aggregated total for the project and drops other entity types, so no actual entity-level breakdown is required.
 func (f *Filters) IsProjectDetails() bool {
 	return f != nil && !f.SelectFilteredOnly && f.Project != nil && f.Project.Exists()
+}
+
+// RequiresEntities indicates whether durations need to be computed at entity (file) level, i.e. heartbeats on different entities must not be merged into one duration.
+func (f *Filters) RequiresEntities() bool {
+	return f != nil && (f.EntityDetails || f.IsProjectDetails())
 }

@@ -95,11 +95,11 @@ func (srv *DurationService) Get(from, to time.Time, user *models.User, filters *
 	// while durations themselves store the interval (aka. heartbeats timeout) they were computed for, we currently don't support actually storing durations at different intervals
 	// if an interval different from the user's preference is requested, recompute durations live from heartbeats and skip cache
 	effectiveTimeout := getEffectiveTimeout(user, customTimeout)
-	skipCache = skipCache || effectiveTimeout != user.HeartbeatsTimeout() || filters.IsProjectDetails() // related: https://github.com/muety/wakapi/issues/876
+	skipCache = skipCache || effectiveTimeout != user.HeartbeatsTimeout() || filters.RequiresEntities() // related: https://github.com/muety/wakapi/issues/876
 
 	// recompute live
 	if skipCache {
-		durations, err = srv.getLive(from, to, user, effectiveTimeout, filters.IsProjectDetails())
+		durations, err = srv.getLive(from, to, user, effectiveTimeout, filters.RequiresEntities())
 		if err != nil {
 			return nil, err
 		}
@@ -136,7 +136,7 @@ func (srv *DurationService) Get(from, to time.Time, user *models.User, filters *
 	}
 
 	if needLive && (missingFrom.IsZero() || missingFrom.Before(to)) {
-		missing, err := srv.getLive(missingFrom, to, user, effectiveTimeout, filters.IsProjectDetails())
+		missing, err := srv.getLive(missingFrom, to, user, effectiveTimeout, filters.RequiresEntities())
 		if err != nil {
 			return nil, err
 		}

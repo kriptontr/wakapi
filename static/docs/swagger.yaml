@@ -24,6 +24,9 @@ definitions:
         type: integer
       ai_line_changes:
         type: integer
+      ai_model:
+        description: ignored because model might be parsed differently by wakatime
+        type: string
       ai_output_tokens:
         type: integer
       ai_prompt_length:
@@ -70,7 +73,7 @@ definitions:
         type: integer
       time:
         description: |-
-          note: on sqlite, table will have an additional column `time_real`, introduced "manually" by migration 20260111
+          note: on sqlite, the time column is stored as INTEGER (Unix epoch milliseconds) rather than TEXT
           see https://github.com/muety/wakapi/issues/882 for details
         type: number
       type:
@@ -193,6 +196,33 @@ definitions:
       schemaVersion:
         type: integer
     type: object
+  v1.DurationEntry:
+    properties:
+      duration:
+        description: length in seconds
+        type: number
+      time:
+        description: start as unix epoch seconds, fractions of a second after the
+          decimal point
+        type: number
+    type: object
+  v1.DurationsViewModel:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/v1.DurationEntry'
+        type: array
+      end:
+        type: string
+      start:
+        type: string
+      timeout:
+        description: keystroke timeout in minutes used to join heartbeats (not part
+          of WakaTime's durations response)
+        type: integer
+      timezone:
+        type: string
+    type: object
   v1.HeartbeatEntry:
     properties:
       ai_cached_input_tokens:
@@ -201,6 +231,8 @@ definitions:
         type: integer
       ai_line_changes:
         type: integer
+      ai_model:
+        type: string
       ai_output_tokens:
         type: integer
       ai_prompt_length:
@@ -597,6 +629,8 @@ definitions:
     type: object
   v1.UserAgentEntry:
     properties:
+      ai_model:
+        type: string
       editor:
         type: string
       first_seen:
@@ -757,6 +791,77 @@ paths:
       security:
       - ApiKeyAuth: []
       summary: Retrieve summary for all time
+      tags:
+      - wakatime
+  /compat/wakatime/v1/users/{user}/durations:
+    get:
+      description: |-
+        Mimics https://wakatime.com/developers#durations. Durations are heartbeats joined together when less than the keystroke timeout apart.
+        Not supported: slice_by=dependencies, writes_only=true and the per-duration AI aggregates (ai_additions, ai_model_costs, ...).
+        Additionally supports slice_by=branch and slice_by=ai_model.
+      operationId: get-wakatime-durations
+      parameters:
+      - description: User ID to fetch data for (or 'current')
+        in: path
+        name: user
+        required: true
+        type: string
+      - description: Requested day (e.g. '2026-11-26'); durations from 12am until
+          11:59pm in the given timezone
+        in: query
+        name: date
+        required: true
+        type: string
+      - description: Only show durations for this project
+        in: query
+        name: project
+        type: string
+      - description: Only show durations for these branches (comma-separated)
+        in: query
+        name: branches
+        type: string
+      - description: Keystroke timeout in minutes used to join heartbeats (1-60, defaults
+          to the user's setting)
+        in: query
+        name: timeout
+        type: integer
+      - description: Not supported, only 'false' is accepted
+        in: query
+        name: writes_only
+        type: boolean
+      - description: IANA timezone for the given date (defaults to the user's timezone)
+        in: query
+        name: timezone
+        type: string
+      - default: project
+        description: Primary key to slice durations by
+        enum:
+        - project
+        - entity
+        - language
+        - os
+        - editor
+        - category
+        - machine
+        - branch
+        - ai_model
+        in: query
+        name: slice_by
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/v1.DurationsViewModel'
+        "400":
+          description: bad request
+          schema:
+            type: string
+      security:
+      - ApiKeyAuth: []
+      summary: Retrieve WakaTime-compatible durations of a user for a given day
       tags:
       - wakatime
   /compat/wakatime/v1/users/{user}/heartbeats:
