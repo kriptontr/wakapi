@@ -1,0 +1,126 @@
+name: deploy
+
+# Pull-based CD for wakapi.t4mr.com. GitHub never connects to the VPS.
+#
+#   push to master -> `ci` (upstream tests) passes -> this workflow builds
+#   ghcr.io/kriptontr/wakapi:<sha> and moves the `production` tag to it.
+#   On the VPS, wakapi-deploy.timer (every 2 min) resolves `production`; when the
+#   digest changed it backs up the SQLite DB, pins image@digest in
+#   /root/compose.yaml, recreates only the wakapi container, health-checks it,
+#   and reverts (and refuses that digest from then on) if it is unhealthy.
+#   The `verify` job then waits until the public site reports the new commit.
+#
+# Rollback: run this workflow manually with `rollback_to` = an older short sha
+# (an existing tag in ghcr.io/kriptontr/wakapi); it only re-points `production`.
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      rollback_to:
+        description: 'Roll back: existing image tag (12-char short sha). Empty = build and release HEAD of master.'
+        required: false
+        default: ''
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/kriptontr/wakapi
+
+jobs:
+  release:
+    if: >-
+      github.repository == 'kriptontr/wakapi' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-24.04
+    environment:
+      name: production
+      url: https://wakapi.t4mr.com
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      sha: ${{ steps.out.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        if: inputs.rollback_to == ''
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Version
+        id: ver
+        if: inputs.rollback_to == ''
+        run: |
+          sha=$(git rev-parse --short=12 HEAD)
+          echo "$(git describe --tags --abbrev=0)-fork.${sha}" > version.txt
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          cat version.txt
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        if: inputs.rollback_to == ''
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.ver.outputs.sha }}
+            ${{ env.IMAGE }}:production
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.ver.outputs.sha }}
+            org.opencontainers.image.version=${{ steps.ver.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Re-point production (rollback)
+        if: inputs.rollback_to != ''
+        env:
+          TAG: ${{ inputs.rollback_to }}
+        run: |
+          [[ "$TAG" =~ ^[0-9a-f]{7,40}$ ]] || { echo "rollback_to must be a short sha tag"; exit 1; }
+          docker buildx imagetools create -t "$IMAGE:production" "$IMAGE:$TAG"
+
+      - name: Output
+        id: out
+        env:
+          SHA: ${{ steps.ver.outputs.sha || inputs.rollback_to }}
+        run: |
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          docker buildx imagetools inspect "$IMAGE:production" | head -3
+
+  verify:
+    # Waits for the VPS to pull and report the new build in the page footer.
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Wait for wakapi.t4mr.com to run ${{ needs.release.outputs.sha }}
+        env:
+          SHA: ${{ needs.release.outputs.sha }}
+        run: |
+          for i in $(seq 60); do
+            page=$(curl -fsS -m 10 https://wakapi.t4mr.com/ || true)
+            if grep -q "fork.${SHA}" <<<"$page"; then
+              curl -fsS -m 10 https://wakapi.t4mr.com/api/health | grep -q 'db=1'
+              echo "deployed ${SHA}"; exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::wakapi.t4mr.com did not report ${SHA} within 15 min (rejected as unhealthy, or the VPS timer is paused). On the VPS: wakapi-deploy status"
+          exit 1
