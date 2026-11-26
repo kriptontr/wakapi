@@ -64,7 +64,31 @@ func NewHeartbeatService(heartbeatRepo repositories.IHeartbeatRepository, langua
 		}
 	}(&sub1)
 
+	// heartbeats' projects or branches were changed manually -> drop cached entity sets and latest heartbeats of that user
+	sub2 := srv.eventBus.Subscribe(0, config.EventHeartbeatRelabel)
+	go func(sub *hub.Subscription) {
+		for m := range sub.Receiver {
+			srv.invalidateUserEntityCaches(m.Fields[config.FieldUserId].(string))
+		}
+	}(&sub2)
+
 	return srv
+}
+
+func (srv *HeartbeatService) invalidateUserEntityCaches(userId string) {
+	srv.cacheLock.Lock()
+	defer srv.cacheLock.Unlock()
+
+	srv.cache.Delete(srv.getEntityUserCacheKey(models.SummaryProject, userId))
+	srv.cache.Delete(srv.getEntityUserCacheKey(models.SummaryBranch, userId))
+	srv.cache.Delete(srv.latestByUserCacheKey(userId))
+
+	projectPrefix := srv.latestByProjectCacheKey(userId, "")
+	for _, k := range srv.cache.Keys() {
+		if strings.HasPrefix(k, projectPrefix) {
+			srv.cache.Delete(k)
+		}
+	}
 }
 
 func (srv *HeartbeatService) incrementCount(key string, delta int64) {

@@ -57,6 +57,15 @@ func NewProjectService(aliasService IAliasService, heartbeatRepo repositories.IH
 		}
 	}(&sub2)
 
+	sub3 := srv.eventBus.Subscribe(0, config.EventHeartbeatRelabel)
+	go func(sub *hub.Subscription) {
+		for m := range sub.Receiver {
+			userId := m.Fields[config.FieldUserId].(string)
+			srv.invalidateProjectStatsCache(userId)
+			srv.cache.Delete(srv.getUserProjectsCacheKey(userId))
+		}
+	}(&sub3)
+
 	return srv
 }
 

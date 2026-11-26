@@ -15,6 +15,7 @@ const (
 	EventUserUpdate              = "user.update"
 	EventUserDelete              = "user.delete"
 	EventHeartbeatCreate         = "heartbeat.create"
+	EventHeartbeatRelabel        = "heartbeat.relabel"
 	EventProjectLabelCreate      = "project_label.create"
 	EventProjectLabelDelete      = "project_label.delete"
 	EventAliasCreate             = "alias.create"

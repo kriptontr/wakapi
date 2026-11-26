@@ -56,6 +56,18 @@ type IHeartbeatRepository interface {
 	GetUserAgentsByUser(user *models.User) ([]*models.UserAgent, error)
 }
 
+type IHeartbeatAnnotationRepository interface {
+	GetGroups(*models.User, *models.LabelingFilter, int, int) ([]*models.LabelingGroup, error)
+	GetHeartbeats(*models.User, *models.LabelingFilter, *models.LabelingGroupKey, int, int) ([]*models.Heartbeat, error)
+	Count(*models.User, *models.LabelingFilter) (int64, error)
+	GetByHeartbeats(*models.User, []uint64) ([]*models.HeartbeatAnnotation, error)
+	GetTags(*models.User) ([]string, error)
+	CountLabeledHeartbeats(*models.User, string) (int64, error)
+	StreamLabeled(*models.User, int, func([]*models.Heartbeat, []*models.HeartbeatAnnotation) error) error
+	Apply(*models.User, *models.LabelingRequest, string) (*models.LabelingResult, error)
+	Revert(*models.User, *models.LabelingRequest) (*models.LabelingResult, error)
+}
+
 type IDurationRepository interface {
 	IBaseRepository
 	InsertBatch([]*models.Duration) error

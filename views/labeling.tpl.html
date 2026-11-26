@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+
+{{ template "head.tpl.html" . }}
+
+<body class="relative bg-background text-foreground p-4 pt-10 flex flex-col min-h-screen max-w-screen-xl mx-auto justify-center">
+
+{{ template "alerts.tpl.html" . }}
+
+{{ template "menu-main.tpl.html" . }}
+
+<main class="mt-10 grow flex justify-center w-full" id="labeling-page">
+    <div class="flex flex-col grow mt-10 max-available w-full">
+        <div class="flex justify-between items-end flex-wrap gap-2">
+            <h1 class="h1" style="margin-bottom: 0.5rem">Label Heartbeats</h1>
+            <a href="labeling/export" class="btn-default text-sm" title="Download all human-labeled heartbeats as JSON lines (training data)">
+                <span class="iconify inline" data-icon="ic:round-download"></span> Export labels ({{ .LabeledCount }})
+            </a>
+        </div>
+
+        <p class="block text-sm text-muted mb-6">
+            Assign projects, branches and tags to heartbeats, e.g. those with an unknown project. Heartbeats are grouped by type, editor / app and entity, so you can label a whole web page, chat or file at once, or drill down into single heartbeats.
+            Setting a project or branch updates the heartbeat itself (statistics are recomputed), while the originally reported value is kept. Every value you set is recorded as a <span class="font-semibold text-foreground">human</span> label, to later serve as training data for an automated classifier.
+        </p>
+
+        <!-- Filters -->
+        <form method="GET" action="labeling" class="border border-card rounded p-4 mb-6 flex flex-wrap gap-3 items-end text-sm" id="labeling-filter" style="color-scheme: dark">
+            {{ if .GroupKey }}<input type="hidden" name="group" value="{{ .GroupKey }}">{{ end }}
+            <label class="flex flex-col gap-1">
+                <span class="text-muted">Unknown</span>
+                <select name="missing" class="select-default py-1">
+                    <option value="project" {{ if eq .Filter.Missing "project" }}selected{{ end }}>project</option>
+                    <option value="branch" {{ if eq .Filter.Missing "branch" }}selected{{ end }}>branch</option>
+                    <option value="category" {{ if eq .Filter.Missing "category" }}selected{{ end }}>category</option>
+                    <option value="language" {{ if eq .Filter.Missing "language" }}selected{{ end }}>language</option>
+                    <option value="any" {{ if eq .Filter.Missing "any" }}selected{{ end }}>project, branch or category</option>
+                    <option value="all" {{ if eq .Filter.Missing "all" }}selected{{ end }}>(no restriction)</option>
+                </select>
+            </label>
+            <label class="flex flex-col gap-1">
+                <span class="text-muted">Labeled</span>
+                <select name="labeled" class="select-default py-1">
+                    <option value="no" {{ if eq .Filter.Labeled "no" }}selected{{ end }}>not yet</option>
+                    <option value="yes" {{ if eq .Filter.Labeled "yes" }}selected{{ end }}>already labeled</option>
+                    <option value="any" {{ if eq .Filter.Labeled "any" }}selected{{ end }}>any</option>
+                </select>
+            </label>
+            <label class="flex flex-col gap-1">
+                <span class="text-muted">Type</span>
+                <select name="type" class="select-default py-1">
+                    <option value="" {{ if eq .Filter.Type "" }}selected{{ end }}>any</option>
+                    <option value="file" {{ if eq .Filter.Type "file" }}selected{{ end }}>file</option>
+                    <option value="app" {{ if eq .Filter.Type "app" }}selected{{ end }}>app</option>
+                    <option value="url" {{ if eq .Filter.Type "url" }}selected{{ end }}>url</option>
+                    <option value="domain" {{ if eq .Filter.Type "domain" }}selected{{ end }}>domain</option>
+                    <option value="event" {{ if eq .Filter.Type "event" }}selected{{ end }}>event</option>
+                </select>
+            </label>
+            <label class="flex flex-col gap-1">
+                <span class="text-muted">Editor / app</span>
+                <select name="editor" class="select-default py-1">
+                    <option value="" {{ if eq .Filter.Editor "" }}selected{{ end }}>any</option>
+                    {{ range .Editors }}
+                    <option value="{{ . }}" {{ if eq $.Filter.Editor . }}selected{{ end }}>{{ . }}</option>
+                    {{ end }}
+                </select>
+            </label>
+            <label class="flex flex-col gap-1 grow" style="min-width: 12rem">
+                <span class="text-muted">Entity contains</span>
+                <input type="text" name="q" value="{{ .Filter.Query }}" placeholder="e.g. github.com/muety" class="input-default py-1">
+            </label>
+            <label class="flex flex-col gap-1">
+                <span class="text-muted">From</span>
+                <input type="date" name="from" value="{{ .FromParam }}" class="input-default py-1">
+            </label>
+            <label class="flex flex-col gap-1">
+                <span class="text-muted">To</span>
+                <input type="date" name="to" value="{{ .ToParam }}" class="input-default py-1">
+            </label>
+            <div class="flex gap-2">
+                <button type="submit" class="btn-primary btn-small">Filter</button>
+                <a href="labeling" class="btn-default btn-small border border-card">Reset</a>
+            </div>
+        </form>
+
+        <!-- Labeling form (actions apply to selected rows or all matches) -->
+        <form method="POST" action="labeling" id="labeling-form">
+            <input type="hidden" name="missing" value="{{ .Filter.Missing }}">
+            <input type="hidden" name="labeled" value="{{ .Filter.Labeled }}">
+            <input type="hidden" name="type" value="{{ .Filter.Type }}">
+            <input type="hidden" name="editor" value="{{ .Filter.Editor }}">
+            <input type="hidden" name="q" value="{{ .Filter.Query }}">
+            <input type="hidden" name="from" value="{{ .FromParam }}">
+            <input type="hidden" name="to" value="{{ .ToParam }}">
+            {{ if .GroupKey }}<input type="hidden" name="group" value="{{ .GroupKey }}">{{ end }}
+            <input type="hidden" name="page" value="{{ .Page }}">
+
+            <div class="sticky top-0 z-10 bg-background py-3 border-b border-focused mb-3">
+                <div class="flex flex-wrap gap-3 items-end text-sm">
+                    <label class="flex flex-col gap-1">
+                        <span class="text-muted">Set project</span>
+                        <input type="text" name="set_project" list="project-suggestions" placeholder="unchanged" class="input-default py-1" maxlength="255" autocomplete="off">
+                    </label>
+                    <label class="flex flex-col gap-1">
+                        <span class="text-muted">Set branch</span>
+                        <input type="text" name="set_branch" list="branch-suggestions" placeholder="unchanged" class="input-default py-1" maxlength="255" autocomplete="off">
+                    </label>
+                    <label class="flex flex-col gap-1 grow" style="min-width: 12rem">
+                        <span class="text-muted">Add tags (comma-separated)</span>
+                        <input type="text" name="add_tags" list="tag-suggestions" placeholder="e.g. research, chat, meeting" class="input-default py-1" autocomplete="off">
+                    </label>
+                    <label class="flex flex-col gap-1">
+                        <span class="text-muted">Apply to</span>
+                        <select name="scope" class="select-default py-1" id="labeling-scope">
+                            <option value="selected" selected>selected (<span>0</span>)</option>
+                            <option value="all">all {{ .MatchCount }} matching heartbeats</option>
+                        </select>
+                    </label>
+                    <div class="flex gap-2">
+                        <button type="submit" name="action" value="apply" class="btn-primary btn-small">Apply</button>
+                        <button type="submit" name="action" value="revert" class="btn-danger btn-small" title="Remove all labels from the selected heartbeats and restore their original project and branch">Remove labels</button>
+                    </div>
+                </div>
+                <p class="text-xs text-muted mt-2">
+                    <span class="font-semibold text-foreground" id="labeling-selection-info">0 selected</span>
+                    · {{ .MatchCount }} heartbeats match the filter · {{ .LabeledCount }} heartbeats labeled by you so far
+                </p>
+            </div>
+
+            <datalist id="project-suggestions">{{ range .Projects }}<option value="{{ . }}"></option>{{ end }}</datalist>
+            <datalist id="branch-suggestions">{{ range .Branches }}<option value="{{ . }}"></option>{{ end }}</datalist>
+            <datalist id="tag-suggestions">{{ range .Tags }}<option value="{{ . }}"></option>{{ end }}</datalist>
+
+            {{ if .Group }}
+            <!-- Single group drill-down -->
+            <div class="mb-3 text-sm">
+                <a href="labeling?{{ .Query }}" class="link">← all groups</a>
+                <span class="text-muted ml-2">{{ .OrUnknown .Group.Type }} · {{ .OrUnknown .Group.Editor }} ·</span>
+                <span class="text-foreground font-semibold break-all">{{ .Group.Entity }}</span>
+            </div>
+
+            {{ if len .Heartbeats }}
+            <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+                <thead>
+                <tr class="text-muted text-left">
+                    <th class="py-2 pr-2 w-6"><input type="checkbox" class="labeling-select-all cursor-pointer" title="Select all on this page"></th>
+                    <th class="py-2 pr-3">Time</th>
+                    <th class="py-2 pr-3">Project</th>
+                    <th class="py-2 pr-3">Branch</th>
+                    <th class="py-2 pr-3">Category</th>
+                    <th class="py-2 pr-3">Language</th>
+                    <th class="py-2 pr-3">Machine</th>
+                    <th class="py-2 pr-3">Tags</th>
+                </tr>
+                </thead>
+                <tbody>
+                {{ range .Heartbeats }}
+                <tr class="border-t border-focused hover:bg-card">
+                    <td class="py-1 pr-2"><input type="checkbox" name="ids" value="{{ .ID }}" class="labeling-select cursor-pointer" data-count="1"></td>
+                    <td class="py-1 pr-3 whitespace-nowrap text-muted">{{ .Time.T | datetime }}</td>
+                    <td class="py-1 pr-3 {{ if not .Project }}text-muted italic{{ end }}">{{ $.OrUnknown .Project }}</td>
+                    <td class="py-1 pr-3 {{ if not .Branch }}text-muted italic{{ end }}">{{ $.OrUnknown .Branch }}</td>
+                    <td class="py-1 pr-3 {{ if not .Category }}text-muted italic{{ end }}">{{ $.OrUnknown .Category }}</td>
+                    <td class="py-1 pr-3 {{ if not .Language }}text-muted italic{{ end }}">{{ $.OrUnknown .Language }}</td>
+                    <td class="py-1 pr-3 text-muted">{{ .Machine }}</td>
+                    <td class="py-1 pr-3">
+                        {{ if .Labeled }}<span class="chip bg-accent text-primary" title="labeled by a human">human</span>{{ end }}
+                        {{ range .Tags }}<span class="chip">{{ . }}</span> {{ end }}
+                    </td>
+                </tr>
+                {{ end }}
+                </tbody>
+            </table>
+            </div>
+            {{ else }}
+            <p class="text-sm text-muted">No heartbeats in this group match the current filter.</p>
+            {{ end }}
+
+            {{ else }}
+            <!-- Groups -->
+            {{ if len .Groups }}
+            <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+                <thead>
+                <tr class="text-muted text-left">
+                    <th class="py-2 pr-2 w-6"><input type="checkbox" class="labeling-select-all cursor-pointer" title="Select all on this page"></th>
+                    <th class="py-2 pr-3 text-right">#</th>
+                    <th class="py-2 pr-3">Type</th>
+                    <th class="py-2 pr-3">Editor / app</th>
+                    <th class="py-2 pr-3">Entity</th>
+                    <th class="py-2 pr-3">Project</th>
+                    <th class="py-2 pr-3">Branch</th>
+                    <th class="py-2 pr-3">Category</th>
+                    <th class="py-2 pr-3">Last seen</th>
+                </tr>
+                </thead>
+                <tbody>
+                {{ range .Groups }}
+                <tr class="border-t border-focused hover:bg-card">
+                    <td class="py-1 pr-2"><input type="checkbox" name="groups" value="{{ $.GroupKeyOf . }}" class="labeling-select cursor-pointer" data-count="{{ .Count }}"></td>
+                    <td class="py-1 pr-3 text-right text-muted">{{ .Count }}</td>
+                    <td class="py-1 pr-3 {{ if not .Type }}text-muted italic{{ end }}">{{ $.OrUnknown .Type }}</td>
+                    <td class="py-1 pr-3 {{ if not .Editor }}text-muted italic{{ end }}">{{ $.OrUnknown .Editor }}</td>
+                    <td class="py-1 pr-3 break-all"><a href="{{ $.GroupUrl . }}" class="link" title="{{ .Entity }}">{{ $.Shorten .Entity 90 }}</a></td>
+                    <td class="py-1 pr-3 {{ if not .Project }}text-muted italic{{ end }}">{{ $.OrUnknown .Project }}</td>
+                    <td class="py-1 pr-3 {{ if not .Branch }}text-muted italic{{ end }}">{{ $.OrUnknown .Branch }}</td>
+                    <td class="py-1 pr-3 {{ if not .Category }}text-muted italic{{ end }}">{{ $.OrUnknown .Category }}</td>
+                    <td class="py-1 pr-3 whitespace-nowrap text-muted">{{ .Last.T | datetime }}</td>
+                </tr>
+                {{ end }}
+                </tbody>
+            </table>
+            </div>
+            <p class="text-xs text-muted mt-2">Project, branch and category show one of the group's values, if any of its heartbeats has one. Click an entity to see and label single heartbeats.</p>
+            {{ else }}
+            <p class="text-sm text-muted">Nothing to label for the current filter. 🎉</p>
+            {{ end }}
+            {{ end }}
+        </form>
+
+        <div class="mt-10 flex justify-center">
+            <a class="bg-focused hover:bg-card text-foreground py-2 px-4 rounded-l-full mr-px text-center text-sm {{ if le .Page 1 }}pointer-events-none opacity-50{{ end }}" style="width: 90px" href="{{ .PageUrl (add .Page -1) }}">Previous</a>
+            <a class="bg-focused hover:bg-card text-foreground py-2 px-4 rounded-r-full ml-px text-center text-sm {{ if not .HasNextPage }}pointer-events-none opacity-50{{ end }}" style="width: 90px" href="{{ .PageUrl (add .Page 1) }}">Next</a>
+        </div>
+    </div>
+</main>
+
+<script>
+    (function () {
+        const form = document.getElementById('labeling-form')
+        if (!form) return
+        const boxes = () => Array.from(form.querySelectorAll('.labeling-select'))
+        const scope = document.getElementById('labeling-scope')
+        const info = document.getElementById('labeling-selection-info')
+
+        function update() {
+            const selected = boxes().filter(b => b.checked)
+            const count = selected.reduce((sum, b) => sum + parseInt(b.dataset.count || '1'), 0)
+            info.textContent = `${selected.length} row(s) / ${count} heartbeat(s) selected`
+            scope.options[0].text = `selected (${count})`
+        }
+
+        form.querySelectorAll('.labeling-select-all').forEach(all => all.addEventListener('change', () => {
+            boxes().forEach(b => b.checked = all.checked)
+            update()
+        }))
+        form.addEventListener('change', e => {
+            if (e.target.classList.contains('labeling-select')) update()
+        })
+
+        form.addEventListener('submit', e => {
+            const action = e.submitter ? e.submitter.value : 'apply'
+            const all = scope.value === 'all'
+            const selected = boxes().filter(b => b.checked).length
+            if (!all && selected === 0) {
+                e.preventDefault()
+                alert('Select at least one row, or choose to apply to all matching heartbeats.')
+                return
+            }
+            if (action === 'apply' && !form.set_project.value.trim() && !form.set_branch.value.trim() && !form.add_tags.value.trim()) {
+                e.preventDefault()
+                alert('Enter a project, branch or tags to set.')
+                return
+            }
+            if (all && !confirm(`This will ${action === 'revert' ? 'remove labels from' : 'label'} all {{ .MatchCount }} matching heartbeats. Continue?`)) {
+                e.preventDefault()
+            }
+        })
+
+        update()
+    })()
+</script>
+
+{{ template "footer.tpl.html" . }}
+
+{{ template "foot.tpl.html" . }}
+</body>
+
+</html>

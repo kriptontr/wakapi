@@ -71,6 +71,17 @@ type IDiagnosticsService interface {
 	Create(*models.Diagnostics) (*models.Diagnostics, error)
 }
 
+type IHeartbeatAnnotationService interface {
+	GetGroups(*models.User, *models.LabelingFilter, int, int) ([]*models.LabelingGroup, error)
+	GetHeartbeats(*models.User, *models.LabelingFilter, *models.LabelingGroupKey, int, int) ([]*models.LabeledHeartbeat, error)
+	Count(*models.User, *models.LabelingFilter) (int64, error)
+	CountLabeled(*models.User) (int64, error)
+	GetTags(*models.User) ([]string, error)
+	Apply(*models.User, *models.LabelingRequest) (*models.LabelingResult, error)
+	Revert(*models.User, *models.LabelingRequest) (*models.LabelingResult, error)
+	Export(*models.User, func(*models.LabeledHeartbeatExport) error) error
+}
+
 type IKeyValueService interface {
 	GetString(string) (*models.KeyStringValue, error)
 	MustGetString(string) *models.KeyStringValue

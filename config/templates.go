@@ -9,6 +9,7 @@ const (
 	SetPasswordTemplate   = "set-password.tpl.html"
 	ResetPasswordTemplate = "reset-password.tpl.html"
 	SettingsTemplate      = "settings.tpl.html"
+	LabelingTemplate      = "labeling.tpl.html"
 	SummaryTemplate       = "summary.tpl.html"
 	LeaderboardTemplate   = "leaderboard.tpl.html"
 	ProjectsTemplate      = "projects.tpl.html"
