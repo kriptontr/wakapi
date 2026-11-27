@@ -95,11 +95,13 @@ func (h *LabelingHandler) PostIndex(w http.ResponseWriter, r *http.Request) {
 	}
 
 	req := &models.LabelingRequest{
-		Filter:  filter,
-		All:     r.PostForm.Get("scope") == "all",
-		Project: r.PostForm.Get("set_project"),
-		Branch:  r.PostForm.Get("set_branch"),
-		Tags:    models.ParseTags(r.PostForm.Get("add_tags")),
+		Filter:     filter,
+		All:        r.PostForm.Get("scope") == "all",
+		Project:    r.PostForm.Get("set_project"),
+		Branch:     r.PostForm.Get("set_branch"),
+		Category:   r.PostForm.Get("set_category"),
+		Tags:       models.ParseTags(r.PostForm.Get("add_tags")),
+		RemoveTags: models.ParseTags(r.PostForm.Get("remove_tags")),
 	}
 	for _, id := range r.PostForm["ids"] {
 		if v, err := strconv.ParseUint(id, 10, 64); err == nil {
@@ -235,6 +237,7 @@ func (h *LabelingHandler) buildViewModel(r *http.Request) (*view.LabelingViewMod
 	vm.Projects = h.suggestions(models.SummaryProject, user)
 	vm.Branches = h.suggestions(models.SummaryBranch, user)
 	vm.Editors = h.suggestions(models.SummaryEditor, user)
+	vm.Categories = mergeSorted(models.WakatimeCategories, h.suggestions(models.SummaryCategory, user))
 
 	return vm, http.StatusOK
 }
@@ -259,11 +262,14 @@ func (h *LabelingHandler) suggestions(entityType uint8, user *models.User) []str
 
 func parseLabelingFilter(values url.Values, tz *time.Location) (*models.LabelingFilter, error) {
 	f := &models.LabelingFilter{
-		Missing: values.Get("missing"),
-		Labeled: values.Get("labeled"),
-		Type:    values.Get("type"),
-		Editor:  values.Get("editor"),
-		Query:   values.Get("q"),
+		Missing:  values.Get("missing"),
+		Labeled:  values.Get("labeled"),
+		Type:     values.Get("type"),
+		Editor:   values.Get("editor"),
+		Project:  values.Get("project"),
+		Category: values.Get("category"),
+		Tag:      values.Get("tag"),
+		Query:    values.Get("q"),
 	}
 	if from := values.Get("from"); from != "" {
 		t, err := helpers.ParseDateTimeTZ(from, tz)
@@ -280,6 +286,19 @@ func parseLabelingFilter(values url.Values, tz *time.Location) (*models.Labeling
 		f.To = t.AddDate(0, 0, 1) // inclusive end date
 	}
 	return f.Normalize(), nil
+}
+
+func mergeSorted(a, b []string) []string {
+	seen := make(map[string]bool)
+	result := make([]string, 0, len(a)+len(b))
+	for _, v := range append(append([]string{}, a...), b...) {
+		if v != "" && !seen[v] {
+			seen[v] = true
+			result = append(result, v)
+		}
+	}
+	sort.Strings(result)
+	return result
 }
 
 // isSameOriginRequest is a lightweight csrf mitigation for state-changing form posts: browsers send an Origin (or at least a Referer) header

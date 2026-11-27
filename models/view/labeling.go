@@ -1,6 +1,7 @@
 package view
 
 import (
+	"html/template"
 	"net/url"
 	"strconv"
 
@@ -22,6 +23,7 @@ type LabelingViewModel struct {
 	Branches     []string // suggestions
 	Tags         []string // suggestions
 	Editors      []string
+	Categories   []string // suggestions
 	Page         int
 	PageSize     int
 }
@@ -47,6 +49,15 @@ func (s *LabelingViewModel) Query() string {
 		}
 		if s.Filter.Editor != "" {
 			q.Set("editor", s.Filter.Editor)
+		}
+		if s.Filter.Project != "" {
+			q.Set("project", s.Filter.Project)
+		}
+		if s.Filter.Category != "" {
+			q.Set("category", s.Filter.Category)
+		}
+		if s.Filter.Tag != "" {
+			q.Set("tag", s.Filter.Tag)
 		}
 		if s.Filter.Query != "" {
 			q.Set("q", s.Filter.Query)
@@ -84,6 +95,15 @@ func (s *LabelingViewModel) HasNextPage() bool {
 	return len(s.Groups) >= s.PageSize
 }
 
+// ReviewUrl links to the single heartbeats of a group, including already labeled ones, to review or change their labels
+func (s *LabelingViewModel) ReviewUrl(g *models.LabelingGroup) string {
+	q, _ := url.ParseQuery(s.Query())
+	q.Set("group", g.Key().Encode())
+	q.Set("labeled", models.LabelingLabeledAny)
+	q.Set("missing", models.LabelingMissingAll)
+	return "labeling?" + q.Encode()
+}
+
 func (s *LabelingViewModel) GroupKeyOf(g *models.LabelingGroup) string {
 	return g.Key().Encode()
 }
@@ -101,4 +121,13 @@ func (s *LabelingViewModel) OrUnknown(str string) string {
 		return "unknown"
 	}
 	return str
+}
+
+// WasLine renders the originally reported value below a relabeled field (html-escaped), or nothing if the field wasn't changed by a label
+func (s *LabelingViewModel) WasLine(h *models.LabeledHeartbeat, field string) template.HTML {
+	original, ok := h.Original(field)
+	if !ok {
+		return ""
+	}
+	return template.HTML(`<span class="block text-xs text-muted whitespace-nowrap" style="font-style: normal" title="originally reported value">was: ` + template.HTMLEscapeString(s.OrUnknown(original)) + `</span>`)
 }

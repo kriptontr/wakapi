@@ -22,10 +22,23 @@ func NewHeartbeatAnnotationRepository(db *gorm.DB) *HeartbeatAnnotationRepositor
 
 // labelingRow is a lightweight projection of a heartbeat, used while applying or reverting labels
 type labelingRow struct {
-	ID      uint64
-	Time    models.CustomTime
-	Project string
-	Branch  string
+	ID       uint64
+	Time     models.CustomTime
+	Project  string
+	Branch   string
+	Category string
+}
+
+func (row *labelingRow) get(field string) string {
+	switch field {
+	case models.AnnotationFieldProject:
+		return row.Project
+	case models.AnnotationFieldBranch:
+		return row.Branch
+	case models.AnnotationFieldCategory:
+		return row.Category
+	}
+	return ""
 }
 
 // GetGroups returns heartbeats matching the filter, grouped by type, editor and entity, ordered by number of heartbeats
@@ -34,7 +47,8 @@ func (r *HeartbeatAnnotationRepository) GetGroups(user *models.User, filter *mod
 	q := r.filteredQuery(r.db, user, filter).
 		Select("COALESCE(heartbeats.type, '') as type, COALESCE(heartbeats.editor, '') as editor, heartbeats.entity as entity, " +
 			"count(*) as count, min(heartbeats.time) as first, max(heartbeats.time) as last, " +
-			"COALESCE(max(heartbeats.project), '') as project, COALESCE(max(heartbeats.branch), '') as branch, COALESCE(max(heartbeats.category), '') as category").
+			"COALESCE(max(heartbeats.project), '') as project, COALESCE(max(heartbeats.branch), '') as branch, COALESCE(max(heartbeats.category), '') as category, " +
+			"sum(CASE WHEN EXISTS (SELECT 1 FROM heartbeat_annotations a WHERE a.heartbeat_id = heartbeats.id) THEN 1 ELSE 0 END) as labeled").
 		Group("COALESCE(heartbeats.type, ''), COALESCE(heartbeats.editor, ''), heartbeats.entity").
 		Order("count desc, last desc").
 		Limit(limit).
@@ -139,10 +153,10 @@ func (r *HeartbeatAnnotationRepository) StreamLabeled(user *models.User, batchSi
 	}
 }
 
-// Apply sets project and / or branch and adds tags to all heartbeats targeted by the request.
+// Apply sets project, branch and / or category and adds or removes tags for all heartbeats targeted by the request.
 // Every targeted heartbeat gets an annotation per given value (marked with the given source), even if its value already matched,
-// because a human confirming a value is a valuable training label as well. Project and branch columns of the heartbeats are updated.
-// For relabeled fields, the value originally sent by the plugin is retained in the annotation.
+// because a human confirming a value is a valuable training label as well. The heartbeats' columns are updated accordingly.
+// Applying to already labeled heartbeats replaces their previous label for that field, while the value originally sent by the plugin is retained.
 func (r *HeartbeatAnnotationRepository) Apply(user *models.User, req *models.LabelingRequest, source string) (*models.LabelingResult, error) {
 	result := &models.LabelingResult{}
 
@@ -159,26 +173,20 @@ func (r *HeartbeatAnnotationRepository) Apply(user *models.User, req *models.Lab
 		ids := slice.Map(rows, func(_ int, row *labelingRow) uint64 { return row.ID })
 		now := models.CustomTime(time.Now())
 
-		for _, f := range []struct {
-			field string
-			value string
-			get   func(row *labelingRow) string
-		}{
-			{models.AnnotationFieldProject, req.Project, func(row *labelingRow) string { return row.Project }},
-			{models.AnnotationFieldBranch, req.Branch, func(row *labelingRow) string { return row.Branch }},
-		} {
-			if f.value == "" {
+		for _, field := range models.RelabelFields {
+			value := req.Value(field)
+			if value == "" {
 				continue
 			}
 
 			// keep the plugin-sent value in case the field had been relabeled before
-			originals, err := r.originalValues(tx, user, ids, f.field)
+			originals, err := r.originalValues(tx, user, ids, field)
 			if err != nil {
 				return err
 			}
 
 			for _, chunk := range slice.Chunk(ids, annotationChunkSize) {
-				if err := tx.Where("user_id = ? and field = ? and heartbeat_id in ?", user.ID, f.field, chunk).Delete(&models.HeartbeatAnnotation{}).Error; err != nil {
+				if err := tx.Where("user_id = ? and field = ? and heartbeat_id in ?", user.ID, field, chunk).Delete(&models.HeartbeatAnnotation{}).Error; err != nil {
 					return err
 				}
 			}
@@ -188,18 +196,18 @@ func (r *HeartbeatAnnotationRepository) Apply(user *models.User, req *models.Lab
 			for _, row := range rows {
 				original, ok := originals[row.ID]
 				if !ok {
-					original = f.get(row)
+					original = row.get(field)
 				}
 				annotations = append(annotations, &models.HeartbeatAnnotation{
 					UserID:        user.ID,
 					HeartbeatID:   row.ID,
-					Field:         f.field,
-					Value:         f.value,
+					Field:         field,
+					Value:         value,
 					OriginalValue: original,
 					Source:        source,
 					CreatedAt:     now,
 				})
-				if f.get(row) != f.value {
+				if row.get(field) != value {
 					changedIds = append(changedIds, row.ID)
 					result.MinTime = earliestTime(result.MinTime, row.Time.T())
 				}
@@ -209,7 +217,7 @@ func (r *HeartbeatAnnotationRepository) Apply(user *models.User, req *models.Lab
 				return err
 			}
 			for _, chunk := range slice.Chunk(changedIds, annotationChunkSize) {
-				if err := tx.Model(&models.Heartbeat{}).Where("user_id = ? and id in ?", user.ID, chunk).Update(f.field, f.value).Error; err != nil {
+				if err := tx.Model(&models.Heartbeat{}).Where("user_id = ? and id in ?", user.ID, chunk).Update(field, value).Error; err != nil {
 					return err
 				}
 			}
@@ -234,13 +242,21 @@ func (r *HeartbeatAnnotationRepository) Apply(user *models.User, req *models.Lab
 			}
 		}
 
+		if len(req.RemoveTags) > 0 {
+			for _, chunk := range slice.Chunk(ids, annotationChunkSize) {
+				if err := tx.Where("user_id = ? and field = ? and value in ? and heartbeat_id in ?", user.ID, models.AnnotationFieldTag, req.RemoveTags, chunk).Delete(&models.HeartbeatAnnotation{}).Error; err != nil {
+					return err
+				}
+			}
+		}
+
 		return nil
 	})
 
 	return result, err
 }
 
-// Revert removes all annotations from the targeted heartbeats and restores their original project and branch values
+// Revert removes all annotations from the targeted heartbeats and restores their original project, branch and category values
 func (r *HeartbeatAnnotationRepository) Revert(user *models.User, req *models.LabelingRequest) (*models.LabelingResult, error) {
 	result := &models.LabelingResult{}
 
@@ -269,12 +285,11 @@ func (r *HeartbeatAnnotationRepository) Revert(user *models.User, req *models.La
 		restore := make(map[string]map[string][]uint64) // field -> original value -> heartbeat ids
 		for _, a := range annotations {
 			affected[a.HeartbeatID] = true
-			if a.Field != models.AnnotationFieldProject && a.Field != models.AnnotationFieldBranch {
+			if a.Field == models.AnnotationFieldTag {
 				continue
 			}
 			row := rowsById[a.HeartbeatID]
-			current := pickString(a.Field == models.AnnotationFieldProject, row.Project, row.Branch)
-			if current == a.OriginalValue {
+			if row.get(a.Field) == a.OriginalValue {
 				continue
 			}
 			if restore[a.Field] == nil {
@@ -330,7 +345,7 @@ func (r *HeartbeatAnnotationRepository) targetRows(tx *gorm.DB, user *models.Use
 
 	var rows []*labelingRow
 	err := q.
-		Select("heartbeats.id as id, heartbeats.time as time, COALESCE(heartbeats.project, '') as project, COALESCE(heartbeats.branch, '') as branch").
+		Select("heartbeats.id as id, heartbeats.time as time, COALESCE(heartbeats.project, '') as project, COALESCE(heartbeats.branch, '') as branch, COALESCE(heartbeats.category, '') as category").
 		Order("heartbeats.id asc").
 		Scan(&rows).Error
 	return rows, err
@@ -392,6 +407,22 @@ func (r *HeartbeatAnnotationRepository) filteredQuery(db *gorm.DB, user *models.
 		q = q.Where("heartbeats.editor = ?", f.Editor)
 	}
 
+	if f.Project == "-" {
+		q = q.Where(isEmpty("project"))
+	} else if f.Project != "" {
+		q = q.Where("heartbeats.project = ?", f.Project)
+	}
+
+	if f.Category == "-" {
+		q = q.Where(isEmpty("category"))
+	} else if f.Category != "" {
+		q = q.Where("heartbeats.category = ?", f.Category)
+	}
+
+	if f.Tag != "" {
+		q = q.Where("EXISTS (SELECT 1 FROM heartbeat_annotations t WHERE t.heartbeat_id = heartbeats.id AND t.field = ? AND t.value = ?)", models.AnnotationFieldTag, f.Tag)
+	}
+
 	if f.Query != "" {
 		q = q.Where("LOWER(heartbeats.entity) LIKE ? ESCAPE '!'", "%"+escapeLike(strings.ToLower(f.Query))+"%")
 	}
@@ -440,11 +471,4 @@ func earliestTime(a, b time.Time) time.Time {
 		return b
 	}
 	return a
-}
-
-func pickString(c bool, a, b string) string {
-	if c {
-		return a
-	}
-	return b
 }

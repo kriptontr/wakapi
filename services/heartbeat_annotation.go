@@ -53,17 +53,23 @@ func (srv *HeartbeatAnnotationService) GetHeartbeats(user *models.User, filter *
 
 	tags := make(map[uint64][]string)
 	labeled := make(map[uint64]bool)
+	originals := make(map[uint64]map[string]string)
 	for _, a := range annotations {
 		labeled[a.HeartbeatID] = true
 		if a.Field == models.AnnotationFieldTag {
 			tags[a.HeartbeatID] = append(tags[a.HeartbeatID], a.Value)
+		} else if a.OriginalValue != a.Value {
+			if originals[a.HeartbeatID] == nil {
+				originals[a.HeartbeatID] = make(map[string]string)
+			}
+			originals[a.HeartbeatID][a.Field] = a.OriginalValue
 		}
 	}
 
 	result := make([]*models.LabeledHeartbeat, len(heartbeats))
 	for i, h := range heartbeats {
 		sort.Strings(tags[h.ID])
-		result[i] = &models.LabeledHeartbeat{Heartbeat: h, Tags: tags[h.ID], Labeled: labeled[h.ID]}
+		result[i] = &models.LabeledHeartbeat{Heartbeat: h, Tags: tags[h.ID], Labeled: labeled[h.ID], Originals: originals[h.ID]}
 	}
 	return result, nil
 }
@@ -94,7 +100,7 @@ func (srv *HeartbeatAnnotationService) Apply(user *models.User, req *models.Labe
 		return nil, errors.New("no heartbeats selected")
 	}
 	if !req.HasValues() {
-		return nil, errors.New("neither project, branch nor tags given")
+		return nil, errors.New("neither project, branch, category nor tags given")
 	}
 
 	result, err := srv.repository.Apply(user, req, models.AnnotationSourceHuman)

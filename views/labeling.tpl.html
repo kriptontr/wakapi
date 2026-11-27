@@ -13,14 +13,17 @@
     <div class="flex flex-col grow mt-10 max-available w-full">
         <div class="flex justify-between items-end flex-wrap gap-2">
             <h1 class="h1" style="margin-bottom: 0.5rem">Label Heartbeats</h1>
+            <div class="flex gap-2">
+            <a href="labeling?labeled=yes&missing=all" class="btn-default text-sm" title="Review and change heartbeats you have already labeled">Review labeled</a>
             <a href="labeling/export" class="btn-default text-sm" title="Download all human-labeled heartbeats as JSON lines (training data)">
                 <span class="iconify inline" data-icon="ic:round-download"></span> Export labels ({{ .LabeledCount }})
             </a>
+            </div>
         </div>
 
         <p class="block text-sm text-muted mb-6">
-            Assign projects, branches and tags to heartbeats, e.g. those with an unknown project. Heartbeats are grouped by type, editor / app and entity, so you can label a whole web page, chat or file at once, or drill down into single heartbeats.
-            Setting a project or branch updates the heartbeat itself (statistics are recomputed), while the originally reported value is kept. Every value you set is recorded as a <span class="font-semibold text-foreground">human</span> label, to later serve as training data for an automated classifier.
+            Assign projects, branches, categories and tags to heartbeats, e.g. those with an unknown project. Heartbeats are grouped by type, editor / app and entity, so you can label a whole web page, chat or file at once, or drill down into single heartbeats.
+            Setting a project, branch or category updates the heartbeat itself (statistics are recomputed), while the originally reported value is kept. To change labels later, filter for <span class="font-semibold text-foreground">already labeled</span> heartbeats and apply new values; they replace the previous ones. Every value you set is recorded as a <span class="font-semibold text-foreground">human</span> label, to later serve as training data for an automated classifier.
         </p>
 
         <!-- Filters -->
@@ -65,6 +68,18 @@
                     {{ end }}
                 </select>
             </label>
+            <label class="flex flex-col gap-1">
+                <span class="text-muted">Project</span>
+                <input type="text" name="project" value="{{ .Filter.Project }}" list="project-suggestions" placeholder="any (- = unknown)" class="input-default py-1" autocomplete="off">
+            </label>
+            <label class="flex flex-col gap-1">
+                <span class="text-muted">Category</span>
+                <input type="text" name="category" value="{{ .Filter.Category }}" list="category-suggestions" placeholder="any (- = unknown)" class="input-default py-1" autocomplete="off">
+            </label>
+            <label class="flex flex-col gap-1">
+                <span class="text-muted">Tag</span>
+                <input type="text" name="tag" value="{{ .Filter.Tag }}" list="tag-suggestions" placeholder="any" class="input-default py-1" autocomplete="off">
+            </label>
             <label class="flex flex-col gap-1 grow" style="min-width: 12rem">
                 <span class="text-muted">Entity contains</span>
                 <input type="text" name="q" value="{{ .Filter.Query }}" placeholder="e.g. github.com/muety" class="input-default py-1">
@@ -89,6 +104,9 @@
             <input type="hidden" name="labeled" value="{{ .Filter.Labeled }}">
             <input type="hidden" name="type" value="{{ .Filter.Type }}">
             <input type="hidden" name="editor" value="{{ .Filter.Editor }}">
+            <input type="hidden" name="project" value="{{ .Filter.Project }}">
+            <input type="hidden" name="category" value="{{ .Filter.Category }}">
+            <input type="hidden" name="tag" value="{{ .Filter.Tag }}">
             <input type="hidden" name="q" value="{{ .Filter.Query }}">
             <input type="hidden" name="from" value="{{ .FromParam }}">
             <input type="hidden" name="to" value="{{ .ToParam }}">
@@ -105,9 +123,17 @@
                         <span class="text-muted">Set branch</span>
                         <input type="text" name="set_branch" list="branch-suggestions" placeholder="unchanged" class="input-default py-1" maxlength="255" autocomplete="off">
                     </label>
-                    <label class="flex flex-col gap-1 grow" style="min-width: 12rem">
+                    <label class="flex flex-col gap-1">
+                        <span class="text-muted">Set category</span>
+                        <input type="text" name="set_category" list="category-suggestions" placeholder="unchanged" class="input-default py-1" maxlength="255" autocomplete="off">
+                    </label>
+                    <label class="flex flex-col gap-1 grow" style="min-width: 10rem">
                         <span class="text-muted">Add tags (comma-separated)</span>
                         <input type="text" name="add_tags" list="tag-suggestions" placeholder="e.g. research, chat, meeting" class="input-default py-1" autocomplete="off">
+                    </label>
+                    <label class="flex flex-col gap-1">
+                        <span class="text-muted">Remove tags</span>
+                        <input type="text" name="remove_tags" list="tag-suggestions" placeholder="none" class="input-default py-1" autocomplete="off">
                     </label>
                     <label class="flex flex-col gap-1">
                         <span class="text-muted">Apply to</span>
@@ -130,6 +156,7 @@
             <datalist id="project-suggestions">{{ range .Projects }}<option value="{{ . }}"></option>{{ end }}</datalist>
             <datalist id="branch-suggestions">{{ range .Branches }}<option value="{{ . }}"></option>{{ end }}</datalist>
             <datalist id="tag-suggestions">{{ range .Tags }}<option value="{{ . }}"></option>{{ end }}</datalist>
+            <datalist id="category-suggestions">{{ range .Categories }}<option value="{{ . }}"></option>{{ end }}</datalist>
 
             {{ if .Group }}
             <!-- Single group drill-down -->
@@ -159,14 +186,16 @@
                 <tr class="border-t border-focused hover:bg-card">
                     <td class="py-1 pr-2"><input type="checkbox" name="ids" value="{{ .ID }}" class="labeling-select cursor-pointer" data-count="1"></td>
                     <td class="py-1 pr-3 whitespace-nowrap text-muted">{{ .Time.T | datetime }}</td>
-                    <td class="py-1 pr-3 {{ if not .Project }}text-muted italic{{ end }}">{{ $.OrUnknown .Project }}</td>
-                    <td class="py-1 pr-3 {{ if not .Branch }}text-muted italic{{ end }}">{{ $.OrUnknown .Branch }}</td>
-                    <td class="py-1 pr-3 {{ if not .Category }}text-muted italic{{ end }}">{{ $.OrUnknown .Category }}</td>
+                    <td class="py-1 pr-3 {{ if not .Project }}text-muted italic{{ end }}">{{ $.OrUnknown .Project }}{{ $.WasLine . "project" }}</td>
+                    <td class="py-1 pr-3 {{ if not .Branch }}text-muted italic{{ end }}">{{ $.OrUnknown .Branch }}{{ $.WasLine . "branch" }}</td>
+                    <td class="py-1 pr-3 {{ if not .Category }}text-muted italic{{ end }}">{{ $.OrUnknown .Category }}{{ $.WasLine . "category" }}</td>
                     <td class="py-1 pr-3 {{ if not .Language }}text-muted italic{{ end }}">{{ $.OrUnknown .Language }}</td>
                     <td class="py-1 pr-3 text-muted">{{ .Machine }}</td>
                     <td class="py-1 pr-3">
+                        <div class="flex flex-wrap gap-1" style="min-width: 10rem">
                         {{ if .Labeled }}<span class="chip bg-accent text-primary" title="labeled by a human">human</span>{{ end }}
-                        {{ range .Tags }}<span class="chip">{{ . }}</span> {{ end }}
+                        {{ range .Tags }}<span class="chip">{{ . }}</span>{{ end }}
+                        </div>
                     </td>
                 </tr>
                 {{ end }}
@@ -193,6 +222,7 @@
                     <th class="py-2 pr-3">Branch</th>
                     <th class="py-2 pr-3">Category</th>
                     <th class="py-2 pr-3">Last seen</th>
+                    <th class="py-2 pr-3">Labeled</th>
                 </tr>
                 </thead>
                 <tbody>
@@ -207,6 +237,9 @@
                     <td class="py-1 pr-3 {{ if not .Branch }}text-muted italic{{ end }}">{{ $.OrUnknown .Branch }}</td>
                     <td class="py-1 pr-3 {{ if not .Category }}text-muted italic{{ end }}">{{ $.OrUnknown .Category }}</td>
                     <td class="py-1 pr-3 whitespace-nowrap text-muted">{{ .Last.T | datetime }}</td>
+                    <td class="py-1 pr-3 whitespace-nowrap">
+                        {{ if .Labeled }}<a href="{{ $.ReviewUrl . }}" class="chip bg-accent text-primary" title="Show all heartbeats of this entity, incl. labeled ones, to review or change their labels">{{ .Labeled }} / {{ .Count }} · edit</a>{{ else }}<a href="{{ $.ReviewUrl . }}" class="text-xs text-muted hover:text-foreground" title="Show all heartbeats of this entity">all</a>{{ end }}
+                    </td>
                 </tr>
                 {{ end }}
                 </tbody>
@@ -258,9 +291,10 @@
                 alert('Select at least one row, or choose to apply to all matching heartbeats.')
                 return
             }
-            if (action === 'apply' && !form.set_project.value.trim() && !form.set_branch.value.trim() && !form.add_tags.value.trim()) {
+            const values = ['set_project', 'set_branch', 'set_category', 'add_tags', 'remove_tags'].map(n => form[n].value.trim())
+            if (action === 'apply' && !values.some(v => v)) {
                 e.preventDefault()
-                alert('Enter a project, branch or tags to set.')
+                alert('Enter a project, branch, category or tags to set.')
                 return
             }
             if (all && !confirm(`This will ${action === 'revert' ? 'remove labels from' : 'label'} all {{ .MatchCount }} matching heartbeats. Continue?`)) {

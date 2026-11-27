@@ -30,13 +30,20 @@ func TestLabelingFilter_Normalize(t *testing.T) {
 	assert.Equal(t, LabelingLabeledNo, f.Labeled)
 	assert.Equal(t, "url", f.Type)
 	assert.Equal(t, "x", f.Query)
+
+	review := (&LabelingFilter{Labeled: LabelingLabeledYes, Tag: " Chat "}).Normalize()
+	assert.Equal(t, LabelingMissingAll, review.Missing, "reviewing labeled heartbeats doesn't restrict by missing values")
+	assert.Equal(t, "chat", review.Tag)
 }
 
 func TestLabelingRequest_Validate(t *testing.T) {
-	req := &LabelingRequest{Project: "  wakapi  ", Branch: " main"}
+	req := &LabelingRequest{Project: "  wakapi  ", Branch: " main", Category: " AI Coding "}
 	assert.NoError(t, req.Validate())
 	assert.Equal(t, "wakapi", req.Project)
 	assert.Equal(t, "main", req.Branch)
+	assert.Equal(t, "ai coding", req.Category)
+	assert.Equal(t, "ai coding", req.Value(AnnotationFieldCategory))
+	assert.True(t, (&LabelingRequest{RemoveTags: []string{"x"}}).HasValues())
 	assert.True(t, req.HasValues())
 	assert.False(t, req.HasTarget())
 

@@ -51,6 +51,7 @@ func (suite *HeartbeatAnnotationRepositoryTestSuite) SetupTest() {
 		suite.hb(suite.TestUser, 6, "app", "Slack", "100%_done (DM)", "", ""),                    // contains like wildcards
 		suite.hb(suite.OtherUser, 7, "url", "Chrome", "https://kick.com/videoyun", "", ""),
 	}
+	heartbeats[6].Category = "communicating"
 	for _, h := range heartbeats {
 		h.Hashed()
 	}
@@ -316,4 +317,128 @@ func (suite *HeartbeatAnnotationRepositoryTestSuite) TestDeletingHeartbeatRemove
 
 	suite.Require().NoError(suite.TestDb.Delete(&models.Heartbeat{}, hb.ID).Error)
 	suite.Empty(suite.annotationsOf(suite.TestUser))
+}
+
+func (suite *HeartbeatAnnotationRepositoryTestSuite) TestApply_Category() {
+	hbs := suite.heartbeatsOf(suite.TestUser)
+	slack := hbs["100%_done (DM)"][0]
+	telegram := hbs["Cem Dinçer"][0]
+
+	f := suite.filter(models.LabelingMissingAll)
+	result, err := suite.Sut.Apply(suite.TestUser, &models.LabelingRequest{Filter: f, Ids: []uint64{slack.ID, telegram.ID}, Category: "meeting"}, models.AnnotationSourceHuman)
+	suite.Require().NoError(err)
+	suite.Equal(2, result.Affected)
+	suite.False(result.MinTime.IsZero(), "category change must trigger recomputation")
+
+	hbs = suite.heartbeatsOf(suite.TestUser)
+	suite.Equal("meeting", hbs["100%_done (DM)"][0].Category)
+	suite.Equal("meeting", hbs["Cem Dinçer"][0].Category)
+	suite.Equal("", hbs["Cem Dinçer"][1].Category, "unselected heartbeat of the same group must be untouched")
+
+	originals := map[uint64]string{}
+	for _, a := range suite.annotationsOf(suite.TestUser) {
+		suite.Equal(models.AnnotationFieldCategory, a.Field)
+		originals[a.HeartbeatID] = a.OriginalValue
+	}
+	suite.Equal("communicating", originals[slack.ID])
+	suite.Equal("", originals[telegram.ID])
+
+	// revert restores the reported categories (labeled heartbeats are only matched by a filter including labeled ones)
+	_, err = suite.Sut.Revert(suite.TestUser, &models.LabelingRequest{Filter: f, Ids: []uint64{slack.ID, telegram.ID}})
+	suite.Require().NoError(err)
+	suite.Len(suite.annotationsOf(suite.TestUser), 2, "default filter excludes labeled heartbeats, so nothing is reverted")
+
+	review := (&models.LabelingFilter{Labeled: models.LabelingLabeledYes}).Normalize()
+	_, err = suite.Sut.Revert(suite.TestUser, &models.LabelingRequest{Filter: review, Ids: []uint64{slack.ID, telegram.ID}})
+	suite.Require().NoError(err)
+	hbs = suite.heartbeatsOf(suite.TestUser)
+	suite.Equal("communicating", hbs["100%_done (DM)"][0].Category)
+	suite.Equal("", hbs["Cem Dinçer"][0].Category)
+}
+
+// labels can be changed afterwards: filter for labeled heartbeats and apply new values, which replace the previous ones
+func (suite *HeartbeatAnnotationRepositoryTestSuite) TestApply_EditLabeled() {
+	group := models.LabelingGroupKey{Type: "url", Editor: "Chrome", Entity: "https://kick.com/videoyun"}
+	_, err := suite.Sut.Apply(suite.TestUser, &models.LabelingRequest{
+		Filter: suite.filter(models.LabelingMissingProject), Groups: []models.LabelingGroupKey{group},
+		Project: "streaming", Category: "learning", Tags: []string{"video", "todo"},
+	}, models.AnnotationSourceHuman)
+	suite.Require().NoError(err)
+
+	// the default filter (not yet labeled, unknown project) doesn't show them anymore ...
+	count, err := suite.Sut.Count(suite.TestUser, suite.filter(""))
+	suite.Require().NoError(err)
+	suite.EqualValues(2, count)
+
+	// ... but the review filter does (missing defaults to "all" when reviewing labeled heartbeats)
+	review := (&models.LabelingFilter{Labeled: models.LabelingLabeledYes}).Normalize()
+	suite.Equal(models.LabelingMissingAll, review.Missing)
+	groups, err := suite.Sut.GetGroups(suite.TestUser, review, 10, 0)
+	suite.Require().NoError(err)
+	suite.Require().Len(groups, 1)
+	suite.EqualValues(3, groups[0].Labeled)
+	suite.Equal("streaming", groups[0].Project)
+
+	// change project and category, swap a tag
+	result, err := suite.Sut.Apply(suite.TestUser, &models.LabelingRequest{
+		Filter: review, Groups: []models.LabelingGroupKey{group},
+		Project: "leisure", Category: "browsing", Tags: []string{"entertainment"}, RemoveTags: []string{"todo"},
+	}, models.AnnotationSourceHuman)
+	suite.Require().NoError(err)
+	suite.Equal(3, result.Affected)
+
+	for _, h := range suite.heartbeatsOf(suite.TestUser)["https://kick.com/videoyun"] {
+		suite.Equal("leisure", h.Project)
+		suite.Equal("browsing", h.Category)
+	}
+
+	byField := map[string][]string{}
+	for _, a := range suite.annotationsOf(suite.TestUser) {
+		byField[a.Field] = append(byField[a.Field], a.Value)
+		if a.Field != models.AnnotationFieldTag {
+			suite.Equal("", a.OriginalValue, "original plugin value must survive editing")
+		}
+	}
+	suite.ElementsMatch([]string{"leisure", "leisure", "leisure"}, byField["project"])
+	suite.ElementsMatch([]string{"browsing", "browsing", "browsing"}, byField["category"])
+	suite.ElementsMatch([]string{"entertainment", "entertainment", "entertainment", "video", "video", "video"}, byField["tag"])
+
+	// tags-only edit is allowed (no project / branch / category)
+	result, err = suite.Sut.Apply(suite.TestUser, &models.LabelingRequest{Filter: review, Groups: []models.LabelingGroupKey{group}, RemoveTags: []string{"video"}}, models.AnnotationSourceHuman)
+	suite.Require().NoError(err)
+	suite.Equal(3, result.Affected)
+	suite.True(result.MinTime.IsZero())
+	suite.Len(suite.annotationsOf(suite.TestUser), 9)
+}
+
+func (suite *HeartbeatAnnotationRepositoryTestSuite) TestFilters_ProjectCategoryTag() {
+	f := suite.filter(models.LabelingMissingAll)
+	f.Project = "orca"
+	count, err := suite.Sut.Count(suite.TestUser, f)
+	suite.Require().NoError(err)
+	suite.EqualValues(1, count)
+
+	f = suite.filter(models.LabelingMissingAll)
+	f.Category = "communicating"
+	count, err = suite.Sut.Count(suite.TestUser, f)
+	suite.Require().NoError(err)
+	suite.EqualValues(1, count)
+
+	f = suite.filter(models.LabelingMissingAll)
+	f.Category = "-"
+	count, err = suite.Sut.Count(suite.TestUser, f)
+	suite.Require().NoError(err)
+	suite.EqualValues(6, count)
+
+	hbs := suite.heartbeatsOf(suite.TestUser)
+	_, err = suite.Sut.Apply(suite.TestUser, &models.LabelingRequest{Filter: suite.filter(models.LabelingMissingAll), Ids: []uint64{hbs["Cem Dinçer"][0].ID}, Tags: []string{"chat"}}, models.AnnotationSourceHuman)
+	suite.Require().NoError(err)
+
+	f = suite.filter(models.LabelingMissingAll)
+	f.Labeled = models.LabelingLabeledAny
+	f.Tag = "Chat"
+	f.Normalize()
+	count, err = suite.Sut.Count(suite.TestUser, f)
+	suite.Require().NoError(err)
+	suite.EqualValues(1, count)
 }
